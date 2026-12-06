@@ -1,0 +1,7 @@
+MEMORY
+{
+  FLASH (rx) : ORIGIN = 0x0001b000, LENGTH = 0x00025000
+  RAM (rwx)  : ORIGIN = 0x20003000, LENGTH = 0x00001000
+}
+
+INCLUDE "nrf5x_common.ld"
