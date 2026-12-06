@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLECandle flicker bench</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; color: #f4eddf; background: #151719 }
+  * { box-sizing: border-box }
+  body { margin: 0 }
+  main { max-width: 1120px; margin: auto; padding: 34px 24px }
+  h1 { margin: 0; font-size: clamp(2rem, 6vw, 3.3rem); letter-spacing: -.055em; font-weight: 630 }
+  h2 { font-size: 1rem; margin: 0 0 14px }
+  p { margin: 6px 0 0; color: #c1b8a9 }
+  .grid { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 16px; margin-top: 24px }
+  .card { border: 1px solid #41413f; background: #202224; border-radius: 15px; padding: 18px }
+  .preview { height: 138px; display: grid; place-items: center; background: #181819; border-radius: 10px; overflow: hidden; isolation: isolate }
+  .led { --light: 0; --glow: 0; width: 26px; height: 26px; border-radius: 50%; position: relative; background: #392b22 }
+  .led::before, .led::after { content: ""; position: absolute; inset: 0; border-radius: inherit }
+  .led::before { box-shadow: 0 0 22px 15px #ffae48, 0 0 60px 36px #ff922b99; opacity: var(--glow) }
+  .led::after { background: #fff0bb; opacity: var(--light) }
+  .status { min-height: 3em; margin: 10px 0; color: #aed9b5; font-size: .88rem }
+  .status[data-out="true"] { color: #ffc299 }
+  .buttons { display: flex; flex-wrap: wrap; gap: 7px }
+  button, select { background: #2c2f31; border: 1px solid #585754; color: inherit; border-radius: 7px; padding: 6px 10px; font: inherit; font-size: .88rem }
+  button { cursor: pointer }
+  button:hover { background: #393c3f }
+  button.primary { background: #ffcd89; border-color: #ffcd89; color: #25201a; font-weight: 650 }
+  select { width: 100%; margin-top: 4px }
+  label { display: block; font-size: .88rem }
+  .inputs { display: grid; gap: 11px; margin-top: 16px }
+  .field { display: flex; justify-content: space-between; gap: 12px }
+  output { color: #ffcd89; white-space: nowrap; font-variant-numeric: tabular-nums }
+  input[type=range] { width: 100%; margin: 6px 0 0; accent-color: #ffcd89 }
+  input:disabled { opacity: .45 }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 18px }
+  .stats div { background: #292b2d; border-radius: 8px; padding: 8px 10px }
+  dt { color: #c1b8a9; font-size: .77rem }
+  dd { margin: 0; font-size: 1.12rem; font-variant-numeric: tabular-nums }
+  canvas { width: 100%; height: 340px; display: block }
+  .caption { font-size: .86rem }
+  .scenarios { margin-top: 14px }
+  details { margin-top: 16px }
+  summary { cursor: pointer }
+  details p { max-width: 90ch }
+  a { color: #9ddbdd }
+  @media(max-width: 760px) { main { padding: 20px 14px } .grid { grid-template-columns: 1fr } .card { padding: 14px } }
+  @media(max-width: 385px) { .stats { grid-template-columns: repeat(2,1fr) } }
+</style>
+</head>
+<body>
+<main>
+  <h1>BLECandle flicker bench</h1>
+  <p>Compare a draft-disturbed candle model with the original firmware flicker. Change the supply voltage to see the modeled LED and board response.</p>
+  <div class="grid">
+    <section class="card" aria-label="Simulation controls">
+      <div class="preview"><div class="led" id="led" role="img" aria-label="Modeled LED brightness"></div></div>
+      <div class="status" id="status" role="status"></div>
+      <div class="buttons">
+        <button class="primary" id="play" type="button">Play</button>
+        <button id="step" type="button">+10 ms</button>
+        <button id="restart" type="button">Restart</button>
+      </div>
+      <div class="inputs">
+        <label>Output mode<select id="mode">
+          <option value="natural">Candle candidate</option>
+          <option value="flicker">Original flicker (cf9d45a)</option>
+          <option value="steady">Current checkout (454f204)</option>
+        </select></label>
+        <label for="brightness"><span class="field">BLE brightness byte <output id="brightness-value">255</output></span>
+          <input id="brightness" type="range" min="0" max="255" value="255"></label>
+        <label for="speed"><span class="field">Candidate flicker speed <output id="speed-value">1.00×</output></span>
+          <input id="speed" type="range" min="0" max="255" value="128"></label>
+        <label for="supply"><span class="field">Open-circuit supply <output id="supply-value">3.00 V</output></span>
+          <input id="supply" type="range" min="1.5" max="3.6" step=".01" value="3"></label>
+        <label for="source"><span class="field">Supply resistance <output id="source-value">4 Ω</output></span>
+          <input id="source" type="range" min="0" max="60" value="4"></label>
+        <label for="forward"><span class="field">LED forward voltage <output id="forward-value">1.95 V</output></span>
+          <input id="forward" type="range" min="1.5" max="3.4" step=".01" value="1.95"></label>
+        <label for="series"><span class="field">LED series resistor <output id="series-value">220 Ω</output></span>
+          <input id="series" type="range" min="100" max="680" step="5" value="220"></label>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="traces">
+      <h2 id="traces">Live traces · 8-second window</h2>
+      <dl class="stats">
+        <div><dt>PWM command</dt><dd id="command"></dd></div>
+        <div><dt>Modeled duty</dt><dd id="duty"></dd></div>
+        <div><dt>Average LED current</dt><dd id="current"></dd></div>
+        <div><dt>Pin high / min. board VDD</dt><dd id="rail"></dd></div>
+        <div><dt>Average pin voltage</dt><dd id="average"></dd></div>
+        <div><dt>Peak LED current</dt><dd id="peak"></dd></div>
+      </dl>
+      <canvas id="chart" role="img" aria-label="Time plots of PWM command, source and board voltages, and average LED current. Current values appear above."></canvas>
+      <p class="caption">Gray dashes show the supply. Coral dashes mark the nRF51822 internal-LDO minimum. Play or step to record changes in the traces.</p>
+      <div class="scenarios buttons" aria-label="Supply and brightness examples">
+        <button id="nominal" type="button">3.00 V baseline</button>
+        <button id="fade" type="button">Step to 2.05 V</button>
+        <button id="low" type="button">Step to 1.78 V</button>
+        <button id="floor" type="button">Set brightness to 30</button>
+      </div>
+    </section>
+  </div>
+  <details class="card">
+    <summary>Firmware and circuit assumptions</summary>
+    <p>The candle candidate combines slow drift, small fast fluctuations, and occasional dips. About one in five dips starts quickly. The others dim at varying, slower rates. Brightness is the maximum PWM command. Speed scales the timing from 0.5× to 2× while output updates stay at 10 ms. The timing and depth are provisional until calibrated against a recording of a real candle. <a href="https://www.nature.com/articles/s41598-020-78229-x" target="_blank" rel="noopener">Single-candle and candle-bundle observations</a></p>
+    <p>The original mode reproduces the 316-tick cycle, fixed xorshift seed, triangular dips, integer conversion, and minimum nonzero output of 60. Playback runs at the firmware’s nominal 10 ms update interval. The current checkout writes 255 every tick regardless of the BLE brightness byte. Restart returns to the fixed seed.</p>
+    <p>The circuit assumes a battery feeding the chip directly, an active-high GPIO driving an LED through a resistor, a fixed 2 mA board load, 25 Ω effective pin resistance, a fixed LED forward drop, and linear command-to-duty mapping. Brightness on screen follows average LED current with a display curve. The plotted board voltage is the minimum over the modeled PWM period. The 1.80 V line marks the internal-LDO operating limit. Below it, the trace shows the circuit calculation with firmware behavior unspecified. Radio bursts, capacitors, regulator transients, PWM carrier timing and actual reset behavior require hardware information or measurements.</p>
+    <p><a href="https://docs-be.nordicsemi.com/bundle/nRF51822_PS/raw/resource/enus/nRF51822_PS_v3.3.pdf" target="_blank" rel="noopener">Nordic nRF51822 product specification</a></p>
+  </details>
+</main>
+<script id="simulation">
+"use strict";
+const TICK_MS = 10;
+const WINDOW_TICKS = 800;
+const LDO_MIN = 1.8;
+
+function createRandom() {
+  let [x, y, z, w] = [123456789, 362436069, 521288629, 88675123];
+  return function random() {
+    const t = x ^ (x << 11);
+    [x, y, z] = [y, z, w];
+    w = ((w ^ (w >>> 19)) ^ (t ^ (t >>> 8))) >>> 0;
+    return w;
+  };
+}
+
+function createFlicker() {
+  const random = createRandom();
+  let cycle = 316;
+  let start, bottom, duration, half, slope;
+  const f32 = Math.fround;
+
+  return function next(brightness) {
+    if (brightness === 0) return 0;
+    if (cycle === 316) {
+      start = random() % 128;
+      bottom = random() % 100 + 128;
+      duration = random() % 168 + 32;
+      half = Math.floor(duration / 2);
+      slope = f32((255 - bottom) / half);
+      cycle = 0;
+    }
+    let value = 255;
+    if (cycle >= start && cycle < start + duration) {
+      const offset = cycle - start;
+      value = offset < half
+        ? 255 - Math.trunc(f32(slope * offset))
+        : bottom + Math.trunc(f32(slope * (offset - half)));
+    }
+    cycle += 1;
+    return Math.max(60, Math.trunc(f32(value * f32(brightness / 255))));
+  };
+}
+
+function candidateSpeed(speedByte) {
+  return speedByte <= 128 ? 0.5 + speedByte / 256 : 1 + (speedByte - 128) / 127;
+}
+
+const QUICK_DIM_MS = 55;
+function dimTimeConstant(sample) {
+  if (sample < 0.2) return QUICK_DIM_MS;
+  return 110 + 100 * ((sample - 0.2) / 0.8);
+}
+
+function createCandleCandidate() {
+  const randomWord = createRandom();
+  const random = () => randomWord() / 4294967296;
+  let drift = 0, shimmer = 0, gust = 0;
+  let driftTarget = 0, shimmerTarget = 0, gustTarget = 0;
+  let driftWait = 0, shimmerWait = 0, gustHold = 0;
+  let dimTime = QUICK_DIM_MS;
+  let gustWait = 650 + 700 * random();
+
+  return function next(brightness, speedByte) {
+    if (brightness === 0) return 0;
+    const elapsed = TICK_MS * candidateSpeed(speedByte);
+
+    driftWait -= elapsed;
+    if (driftWait <= 0) {
+      driftTarget = 2 * random() - 1;
+      driftWait += 180 + 500 * random();
+    }
+    shimmerWait -= elapsed;
+    if (shimmerWait <= 0) {
+      shimmerTarget = 2 * random() - 1;
+      shimmerWait += 40 + 80 * random();
+    }
+    gustWait -= elapsed;
+    gustHold -= elapsed;
+    if (gustWait <= 0) {
+      // Use separate halves for depth and onset without shifting the event sequence.
+      const gustShape = randomWord();
+      gustTarget = 0.28 + 0.27 * ((gustShape >>> 16) / 65536);
+      dimTime = dimTimeConstant((gustShape & 0xffff) / 65536);
+      // Give a gradual dip time to reach roughly the same depth.
+      gustHold = 120 + 140 * random() + 1.5 * (dimTime - QUICK_DIM_MS) + gustWait;
+      gustWait += 750 + 1800 * random();
+    }
+    if (gustHold <= 0) gustTarget = 0;
+
+    drift += (driftTarget - drift) * elapsed / (260 + elapsed);
+    shimmer += (shimmerTarget - shimmer) * elapsed / (28 + elapsed);
+    const gustTime = gustTarget > gust ? dimTime : 235;
+    gust += (gustTarget - gust) * elapsed / (gustTime + elapsed);
+    const level = 0.88 + 0.075 * drift + 0.045 * shimmer - gust;
+    return Math.round(brightness * level);
+  };
+}
+
+function circuit(command, supply, sourceResistance, forwardVoltage, seriesResistance) {
+  const duty = command / 255;
+  const unloadedRail = supply - 0.002 * sourceResistance;
+  const pinResistance = 25;
+  const onCurrent = Math.max(0, (unloadedRail - forwardVoltage)
+    / (sourceResistance + pinResistance + seriesResistance));
+  const peakCurrent = duty > 0 ? onCurrent : 0;
+  const rail = unloadedRail - peakCurrent * sourceResistance;
+  const pinHigh = duty > 0 ? rail - peakCurrent * pinResistance : 0;
+  return { command, duty, supply, rail, pinHigh, pinAverage: duty * pinHigh,
+    peak: 1000 * peakCurrent, average: 1000 * duty * onCurrent };
+}
+</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const controlIds = ["brightness", "speed", "supply", "source", "forward", "series"];
+const numeric = id => byId(id).valueAsNumber;
+const chart = byId("chart");
+const ctx = chart.getContext("2d");
+let nextFlicker, history, ticks, lastCommand, playing = false, previousTime = 0, remainder = 0;
+
+function readCircuit() {
+  return circuit(lastCommand, numeric("supply"), numeric("source"), numeric("forward"), numeric("series"));
+}
+
+function tick() {
+  ticks += 1;
+  lastCommand = nextFlicker(numeric("brightness"), numeric("speed"));
+  history.push({ tick: ticks, ...readCircuit() });
+  if (history.length > WINDOW_TICKS + 1) history.shift();
+}
+
+function restart(prefill = false) {
+  const mode = byId("mode").value;
+  nextFlicker = {
+    natural: createCandleCandidate,
+    flicker: createFlicker,
+    steady: () => () => 255
+  }[mode]();
+  history = [];
+  ticks = -1;
+  remainder = 0;
+  tick();
+  if (prefill) {
+    for (let i = 0; i < WINDOW_TICKS; i += 1) tick();
+  }
+  render();
+}
+
+function render() {
+  const sample = playing ? history.at(-1) : readCircuit();
+  byId("brightness").disabled = byId("mode").value === "steady";
+  byId("brightness-value").value = byId("brightness").value;
+  byId("speed").disabled = byId("mode").value !== "natural";
+  byId("speed-value").value = candidateSpeed(numeric("speed")).toFixed(2) + "×";
+  byId("supply-value").value = numeric("supply").toFixed(2) + " V";
+  byId("source-value").value = byId("source").value + " Ω";
+  byId("forward-value").value = numeric("forward").toFixed(2) + " V";
+  byId("series-value").value = byId("series").value + " Ω";
+  byId("command").textContent = sample.command + " / 255";
+  byId("duty").textContent = (100 * sample.duty).toFixed(1) + "%";
+  byId("current").textContent = sample.average.toFixed(2) + " mA";
+  byId("rail").textContent = (sample.duty ? sample.pinHigh.toFixed(2) : "—") + " / " + sample.rail.toFixed(2) + " V";
+  byId("average").textContent = sample.pinAverage.toFixed(2) + " V";
+  byId("peak").textContent = sample.peak.toFixed(2) + " mA";
+  const range = sample.rail < LDO_MIN;
+  const status = range ? "Board VDD below modeled operating range"
+    : sample.average < 0.005 ? "Board within modeled range · LED dark" : "Board within modeled range";
+  if (byId("status").textContent !== status) byId("status").textContent = status;
+  byId("status").dataset.out = range;
+  const light = 1 - Math.exp(-sample.average / 3.5);
+  byId("led").style.setProperty("--light", light);
+  byId("led").style.setProperty("--glow", light * light);
+  plot();
+}
+
+function plot() {
+  const width = chart.clientWidth;
+  const height = chart.clientHeight;
+  const pixelRatio = window.devicePixelRatio || 1;
+  if (chart.width !== Math.round(width * pixelRatio) || chart.height !== Math.round(height * pixelRatio)) {
+    chart.width = Math.round(width * pixelRatio);
+    chart.height = Math.round(height * pixelRatio);
+  }
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.font = "12px Segoe UI, sans-serif";
+  const left = 38, right = width - 17;
+  const startTick = Math.max(0, ticks - WINDOW_TICKS);
+  const x = tick => left + (right - left) * (tick - startTick) / WINDOW_TICKS;
+  const peak = Math.max(5, Math.ceil(Math.max(...history.map(sample => sample.average)) / 5) * 5);
+  const rows = [
+    { label: "PWM command (0–255)", min: 0, max: 255, color: "#ffca81",
+      lines: [{ key: "command" }] },
+    { label: "Board VDD minimum (V)", min: 1.3, max: 3.7, color: "#8bdddb",
+      lines: [{ key: "supply", dash: [4, 3], color: "#c6c9c9" }, { key: "rail" }], limit: LDO_MIN },
+    { label: "Average LED current (mA)", min: 0, max: peak, color: "#f0a68b",
+      lines: [{ key: "average" }] }
+  ];
+  const rowHeight = (height - 25) / rows.length;
+  rows.forEach((row, index) => {
+    const top = index * rowHeight + 22, bottom = (index + 1) * rowHeight - 8;
+    const y = value => bottom - (bottom - top) * (value - row.min) / (row.max - row.min);
+    ctx.textAlign = "left";
+    ctx.fillStyle = row.color;
+    ctx.fillText(row.label, left, top - 8);
+    ctx.fillStyle = "#b2ada5";
+    ctx.fillText(row.max, 3, top + 4);
+    ctx.fillText(row.min, 3, bottom + 4);
+    ctx.strokeStyle = "#484744";
+    ctx.strokeRect(left, top, right - left, bottom - top);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i < 4; i += 1) {
+      const gridX = x(startTick + i * 200);
+      ctx.moveTo(gridX, top);
+      ctx.lineTo(gridX, bottom);
+    }
+    ctx.stroke();
+    if (row.limit) {
+      ctx.strokeStyle = "#f0a68b";
+      ctx.fillStyle = "#f0a68b";
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(left, y(row.limit));
+      ctx.lineTo(right, y(row.limit));
+      ctx.stroke();
+      ctx.fillText(row.limit.toFixed(1), 3, y(row.limit) + 4);
+    }
+    for (const series of row.lines) {
+      ctx.strokeStyle = series.color || row.color;
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.setLineDash(series.dash || []);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      history.forEach((point, i) => {
+        if (i === 0) ctx.moveTo(x(point.tick), y(point[series.key]));
+        else ctx.lineTo(x(point.tick), y(point[series.key]));
+      });
+      ctx.stroke();
+      const last = history.at(-1);
+      ctx.beginPath();
+      ctx.arc(x(last.tick), y(last[series.key]), 2.4, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+  });
+  ctx.fillStyle = "#b2ada5";
+  for (let i = 0; i <= 4; i += 1) {
+    ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
+    const seconds = (startTick + i * 200) / 100;
+    ctx.fillText(seconds.toFixed(seconds % 1 ? 1 : 0) + " s", x(startTick + i * 200), height - 9);
+  }
+}
+
+function frame(timestamp) {
+  if (!playing) return;
+  if (previousTime) remainder += Math.min(timestamp - previousTime, 100);
+  previousTime = timestamp;
+  while (remainder >= TICK_MS) {
+    tick();
+    remainder -= TICK_MS;
+  }
+  render();
+  animation = requestAnimationFrame(frame);
+}
+
+let animation = 0;
+function setPlaying(value) {
+  playing = value;
+  byId("play").textContent = value ? "Pause" : "Play";
+  byId("step").disabled = value;
+  previousTime = 0;
+  cancelAnimationFrame(animation);
+  if (playing) animation = requestAnimationFrame(frame);
+}
+
+function setSupply(value) {
+  byId("supply").value = value;
+  if (!playing) tick();
+  render();
+}
+
+byId("play").onclick = () => { setPlaying(!playing); render(); };
+byId("step").onclick = () => { tick(); render(); };
+byId("restart").onclick = () => restart();
+byId("mode").onchange = () => restart(true);
+controlIds.forEach(id => { byId(id).oninput = render; });
+byId("nominal").onclick = () => setSupply(3);
+byId("fade").onclick = () => setSupply(2.05);
+byId("low").onclick = () => setSupply(1.78);
+byId("floor").onclick = () => {
+  byId("brightness").value = 30;
+  if (!playing && byId("mode").value !== "steady") tick();
+  render();
+};
+new ResizeObserver(render).observe(chart);
+restart(true);
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(true);
+</script>
+</body>
+</html>
