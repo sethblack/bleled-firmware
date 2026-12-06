@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLECandle · Group control demo</title>
+<style>
+  :root{color-scheme:dark;--bg:#151718;--panel:#202324;--line:#404440;--ink:#f5efe3;--muted:#c3bbae;--amber:#ffcc89;--green:#a8d8ba;font:16px/1.48 "Segoe UI",system-ui,sans-serif}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink)}
+  main{max-width:1050px;margin:auto;padding:36px 24px}
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:15px;flex-wrap:wrap;margin-bottom:21px}
+  h1{font-size:clamp(2rem,5vw,3rem);letter-spacing:-.055em;font-weight:640;line-height:1.1;margin:0 0 8px}
+  h2{font-size:1.06rem;font-weight:660;margin:0 0 10px} h3{font-size:1rem;margin:0}
+  p{margin:0;color:var(--muted)} small{color:var(--muted)} strong{font-weight:650}
+  button{font:inherit;font-size:.88rem;padding:7px 12px;border:1px solid #5a5c55;border-radius:8px;background:#2a2e2e;color:var(--ink);cursor:pointer}
+  button:hover:enabled{background:#383c3b} button:disabled{opacity:.5;cursor:default}
+  button.primary,button[aria-pressed="true"]{background:var(--amber);color:#201913;border-color:var(--amber);font-weight:650}
+  button.primary:hover:enabled,button[aria-pressed="true"]:hover:enabled{background:#ffdaa9}
+  :focus-visible{outline:2px solid #fdd399;outline-offset:3px}
+  .panel{padding:18px;border-radius:14px;border:1px solid var(--line);background:var(--panel)}
+  .coordinator{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  .coordinator h2{margin-bottom:2px}.coordinator p,.intro{font-size:.9rem}
+  .reading{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:.9rem}
+  .reading::before{content:"";border-radius:50%;width:8px;height:8px;background:#8a918c}
+  .reading.online::before{background:var(--green)} .reading.online{color:var(--green)}
+  .layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;margin-top:14px}
+  .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:13px}
+  .device{border:1px solid #464844;border-radius:11px;background:#272a2a;padding:10px;min-width:0}
+  .device.selected{border-color:#bf9462}
+  .lightbox{height:104px;display:grid;place-items:center;border-radius:7px;background:#19191b;overflow:hidden;margin-bottom:10px}
+  .light{--core:0;--glow:0;width:19px;height:19px;border-radius:50%;position:relative;background:#473429}
+  .light::before,.light::after{content:"";position:absolute;inset:0;border-radius:inherit}
+  .light::before{box-shadow:0 0 19px 12px #ffad4d,0 0 50px 25px #fa98258c;opacity:var(--glow)}
+  .light::after{background:#fff0c3;opacity:var(--core)}
+  .device p{font-size:.82rem;min-height:1.5em;margin:3px 0}
+  .device button{margin-top:8px}
+  .stats{display:grid;gap:2px;font-size:.81rem;color:#d6ccbd;min-height:2.6em;font-variant-numeric:tabular-nums}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+  .group{display:flex;gap:6px;flex-wrap:wrap}
+  fieldset{border:0;padding:0;margin:15px 0 0;min-width:0} fieldset:disabled{opacity:.62}
+  .field{margin-top:14px} .field label{font-size:.89rem}
+  output{color:var(--amber);font-size:.88rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+  input[type=range]{width:100%;accent-color:var(--amber);margin:8px 0 0}
+  .activity{margin-top:14px} .activity h2{margin-bottom:4px}
+  #events{list-style:none;padding:0;margin:9px 0 0;font-size:.87rem}
+  #events li{display:grid;grid-template-columns:3.4em 1fr;gap:8px;border-top:1px solid #414440;padding:7px 0;color:#ddd4c4}
+  time{font-variant-numeric:tabular-nums;color:#aaa496}
+  .tag{font-size:.77rem;color:#dfccad;border:1px solid #5b5145;padding:4px 8px;border-radius:6px}
+  @media(max-width:730px){main{padding:24px 14px}.layout{grid-template-columns:1fr}}
+  @media(max-width:365px){.panel{padding:12px}.device{padding:8px}button{padding-inline:8px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>BLECandle group control</h1><p>Discover two candles, pair them, and try controlling them through one coordinator.</p></div>
+    <span class="tag">Simulation · no Bluetooth hardware</span>
+  </header>
+  <section class="panel coordinator" aria-labelledby="coordinator-title">
+    <div><h2 id="coordinator-title">Coordinator</h2><p class="reading" id="coordinator-status" role="status"></p></div>
+    <div class="group"><button id="discover" class="primary" type="button">Discover candles</button><button id="reset" type="button">Reset demo</button></div>
+  </section>
+  <div class="layout">
+    <section class="panel" aria-labelledby="candles-title">
+      <h2 id="candles-title">Candles</h2>
+      <p class="intro" id="pair-instructions">Discover nearby devices to start pairing.</p>
+      <div class="cards" id="candles"></div>
+    </section>
+    <section class="panel" aria-labelledby="controls-title">
+      <h2 id="controls-title">Control</h2>
+      <div class="group" id="targets" role="group" aria-label="Candles to control">
+        <button type="button" data-target="both" aria-pressed="false">Both candles</button>
+        <button type="button" data-target="a" aria-pressed="false">Candle A</button>
+        <button type="button" data-target="b" aria-pressed="false">Candle B</button>
+      </div>
+      <fieldset id="controls" aria-label="Selected candle settings">
+        <div class="row">
+          <strong>Power</strong>
+          <div class="group" role="group" aria-label="Power"><button id="on" type="button" aria-pressed="false">On</button><button id="off" type="button" aria-pressed="false">Off</button></div>
+          <output id="power-value" aria-label="Selected power"></output>
+        </div>
+        <div class="field">
+          <div class="row"><label for="brightness">Brightness</label><output id="brightness-value" for="brightness"></output></div>
+          <input type="range" min="0" max="100" value="75" id="brightness">
+        </div>
+        <div class="field">
+          <div class="row"><label for="speed">Flicker speed</label><output id="speed-value" for="speed"></output></div>
+          <input type="range" min="0" max="100" value="50" id="speed">
+        </div>
+      </fieldset>
+    </section>
+  </div>
+  <section class="panel activity" aria-labelledby="activity-title">
+    <div class="row"><h2 id="activity-title">Radio activity</h2><small id="transmission-state" role="status"></small></div>
+    <ol id="events" aria-label="Most recent simulated radio events"></ol>
+  </section>
+</main>
+<script>
+"use strict";
+const TICK_MS = 10;
+function createRandom(seed) {
+  let [x, y, z, w] = [123456789, 362436069, 521288629, 88675123];
+  w = (w ^ seed) >>> 0;
+  return function random() {
+    const t = x ^ (x << 11);
+    [x, y, z] = [y, z, w];
+    w = ((w ^ (w >>> 19)) ^ (t ^ (t >>> 8))) >>> 0;
+    return w;
+  };
+}
+
+function candidateSpeed(speedByte) {
+  return speedByte <= 128 ? 0.5 + speedByte / 256 : 1 + (speedByte - 128) / 127;
+}
+
+const QUICK_DIM_MS = 55;
+function dimTimeConstant(sample) {
+  if (sample < 0.2) return QUICK_DIM_MS;
+  return 110 + 100 * ((sample - 0.2) / 0.8);
+}
+
+function createCandleCandidate(seed) {
+  const randomWord = createRandom(seed);
+  const random = () => randomWord() / 4294967296;
+  let drift = 0, shimmer = 0, gust = 0;
+  let driftTarget = 0, shimmerTarget = 0, gustTarget = 0;
+  let driftWait = 0, shimmerWait = 0, gustHold = 0;
+  let dimTime = QUICK_DIM_MS;
+  let gustWait = 650 + 700 * random();
+
+  return function next(brightness, speedByte) {
+    if (brightness === 0) return 0;
+    const elapsed = TICK_MS * candidateSpeed(speedByte);
+
+    driftWait -= elapsed;
+    if (driftWait <= 0) {
+      driftTarget = 2 * random() - 1;
+      driftWait += 180 + 500 * random();
+    }
+    shimmerWait -= elapsed;
+    if (shimmerWait <= 0) {
+      shimmerTarget = 2 * random() - 1;
+      shimmerWait += 40 + 80 * random();
+    }
+    gustWait -= elapsed;
+    gustHold -= elapsed;
+    if (gustWait <= 0) {
+      // Use separate halves for depth and onset without shifting the event sequence.
+      const gustShape = randomWord();
+      gustTarget = 0.28 + 0.27 * ((gustShape >>> 16) / 65536);
+      dimTime = dimTimeConstant((gustShape & 0xffff) / 65536);
+      // Give a gradual dip time to reach roughly the same depth.
+      gustHold = 120 + 140 * random() + 1.5 * (dimTime - QUICK_DIM_MS) + gustWait;
+      gustWait += 750 + 1800 * random();
+    }
+    if (gustHold <= 0) gustTarget = 0;
+
+    drift += (driftTarget - drift) * elapsed / (260 + elapsed);
+    shimmer += (shimmerTarget - shimmer) * elapsed / (28 + elapsed);
+    const gustTime = gustTarget > gust ? dimTime : 235;
+    gust += (gustTarget - gust) * elapsed / (gustTime + elapsed);
+    const level = 0.88 + 0.075 * drift + 0.045 * shimmer - gust;
+    return Math.round(brightness * level);
+  };
+}
+
+
+</script>
+<script>
+"use strict";
+const ids = ["a","b"];
+const name = id => "Candle " + id.toUpperCase();
+const settings = () => ({power:false, brightness:75, speed:50});
+const $ = id => document.getElementById(id);
+const pendingTimers = new Set();
+const cards = {};
+const seed = {a:0x142bf391, b:0x7d4a6c2f};
+const speedByte = position => Math.round(position * 255 / 100);
+const speedText = position => candidateSpeed(speedByte(position)).toFixed(2) + "×";
+let candles, coordinator, pairing, target, pending, flushTimer, revision, started, activeCommand;
+
+for (const id of ids) {
+  const card = document.createElement("article");
+  card.className = "device";
+  card.innerHTML = '<div class="lightbox"><div class="light" aria-hidden="true"></div></div>'
+    + '<h3></h3><p></p><div class="stats"></div><button type="button"></button>';
+  card.querySelector("h3").textContent = name(id);
+  cards[id] = {card, light:card.querySelector(".light"), status:card.querySelector("p"),
+    stats:card.querySelector(".stats"), pair:card.querySelector("button")};
+  cards[id].pair.onclick = () => pair(id);
+  $("candles").append(card);
+}
+
+function later(callback, delay) {
+  const timer = setTimeout(() => { pendingTimers.delete(timer); callback(); }, delay);
+  pendingTimers.add(timer);
+  return timer;
+}
+
+function log(text) {
+  const entry = document.createElement("li");
+  const time = document.createElement("time");
+  time.textContent = ((performance.now() - started) / 1000).toFixed(1) + " s";
+  entry.append(time,text);
+  $("events").prepend(entry);
+  if ($("events").children.length > 7) $("events").lastElementChild.remove();
+}
+
+function reset() {
+  for (const timer of pendingTimers) clearTimeout(timer);
+  pendingTimers.clear();
+  coordinator = "idle";
+  pairing = null; target = "both"; pending = null; flushTimer = undefined;
+  activeCommand = null; revision = 0; started = performance.now();
+  candles = Object.fromEntries(ids.map(id => [id, {
+    paired:false, desired:settings(), applied:settings(), appliedRevisions:{}, flicker:createCandleCandidate(seed[id])
+  }]));
+  $("events").replaceChildren();
+  log("Ready to discover devices.");
+  render();
+}
+
+function discover() {
+  if (coordinator !== "idle") return;
+  coordinator = "scanning";
+  log("Phone started discovery.");
+  render();
+  later(() => {
+    coordinator = "connected";
+    log("Found both candles. Phone connected to the coordinator.");
+    render();
+  }, 550);
+}
+
+function pair(id) {
+  if (coordinator !== "connected" || pairing || candles[id].paired) return;
+  pairing = id;
+  log("Opened a temporary setup connection to " + name(id) + ".");
+  render();
+  later(() => {
+    pairing = null;
+    candles[id].paired = true;
+    if (!canSelect(target)) target = id;
+    log(name(id) + " paired. Setup connection closed.");
+    render();
+  }, 420);
+}
+
+function canSelect(scope) {
+  return scope === "both" ? ids.every(id => candles[id].paired) : candles[scope].paired;
+}
+function selected() {
+  if (coordinator !== "connected" || !canSelect(target)) return [];
+  return target === "both" ? ids : [target];
+}
+
+function shared(list, field) {
+  if (!list.length) return undefined;
+  const first = candles[list[0]].desired[field];
+  return list.every(id => candles[id].desired[field] === first) ? first : null;
+}
+
+function formatChange(patch) {
+  return [
+    "power" in patch && (patch.power ? "power on" : "power off"),
+    "brightness" in patch && "brightness " + patch.brightness + "%",
+    "speed" in patch && "flicker speed " + speedText(patch.speed)
+  ].filter(Boolean).join(", ");
+}
+
+function flush() {
+  if (flushTimer !== undefined) {
+    clearTimeout(flushTimer);
+    pendingTimers.delete(flushTimer);
+    flushTimer = undefined;
+  }
+  if (!pending) return;
+  const {scope, targets, patch} = pending;
+  pending = null;
+  const seq = ++revision;
+  const label = scope === "both" ? "Both candles" : name(scope);
+  activeCommand = {seq, label, remaining:targets.length};
+  log("Coordinator broadcast #" + seq + " to " + label + " · " + formatChange(patch) + ".");
+  for (const id of targets) {
+    later(() => {
+      const candle = candles[id];
+      for (const [field,value] of Object.entries(patch)) {
+        if ((candle.appliedRevisions[field] || 0) < seq) {
+          candle.appliedRevisions[field] = seq;
+          candle.applied[field] = value;
+        }
+      }
+      if (activeCommand.seq === seq) {
+        activeCommand.remaining -= 1;
+        if (activeCommand.remaining === 0) log(label + " applied broadcast #" + seq + ".");
+      }
+      render();
+    }, id === "a" ? 95 : 145);
+  }
+  render();
+}
+
+function change(patch, immediate = false) {
+  const targets = selected();
+  if (!targets.length) return;
+  if (pending && pending.scope !== target) flush();
+  if (targets.every(id => Object.entries(patch).every(([key,value]) => candles[id].desired[key] === value))) {
+    if (immediate) flush();
+    return;
+  }
+  for (const id of targets) Object.assign(candles[id].desired,patch);
+  pending = {scope:target, targets, patch:{...pending?.patch,...patch}};
+  if (immediate) flush();
+  else if (flushTimer === undefined) flushTimer = later(flush, 105);
+  render();
+}
+
+function render() {
+  const connected = coordinator === "connected";
+  const list = selected();
+  const count = ids.filter(id => candles[id].paired).length;
+  $("coordinator-status").textContent = connected ? "Connected · 1 control link"
+    : coordinator === "scanning" ? "Scanning…" : "Waiting for discovery";
+  $("coordinator-status").classList.toggle("online",connected);
+  $("discover").disabled = coordinator !== "idle";
+  $("discover").textContent = connected ? "Discovery complete" : coordinator === "scanning" ? "Discovering…" : "Discover candles";
+  $("pair-instructions").textContent = connected
+    ? count === 2 ? "Both candles are enrolled. Choose who to control." : "Pair each candle once to add it to the set."
+    : "Discover nearby devices to start pairing.";
+
+  for (const id of ids) {
+    const {paired,applied} = candles[id];
+    const {card,status,stats,pair:button} = cards[id];
+    status.textContent = paired ? "Paired" : pairing === id ? "Pairing…" : connected ? "Discovered" : "Not discovered";
+    stats.textContent = paired ? (applied.power ? "On" : "Off") + " · " + applied.brightness + "% brightness · " + speedText(applied.speed) : "";
+    button.textContent = pairing === id ? "Pairing…" : paired ? "Paired" : "Pair " + name(id);
+    button.hidden = !connected || paired;
+    button.disabled = !connected || !!pairing || paired;
+    card.classList.toggle("selected",list.includes(id));
+  }
+  document.querySelectorAll("[data-target]").forEach(button => {
+    button.disabled = !canSelect(button.dataset.target);
+    button.setAttribute("aria-pressed",list.length > 0 && target === button.dataset.target);
+  });
+  $("controls").disabled = !list.length;
+  const power = shared(list,"power");
+  $("on").setAttribute("aria-pressed",power === true);
+  $("off").setAttribute("aria-pressed",power === false);
+  $("power-value").value = power === null ? "Mixed" : "";
+  for (const field of ["brightness","speed"]) {
+    const value = shared(list,field);
+    const slider = $(field);
+    if (document.activeElement !== slider || typeof value === "number") {
+      slider.value = value ?? (field === "brightness" ? 75 : 50);
+    }
+    const label = value === undefined ? "—" : value === null ? "Mixed" : field === "brightness" ? value + "%" : speedText(value);
+    $(field + "-value").value = label;
+    slider.setAttribute("aria-valuetext",label);
+  }
+  $("transmission-state").textContent = pending ? "Command queued"
+    : activeCommand?.remaining > 0 ? "Broadcast #" + activeCommand.seq + " sent"
+    : activeCommand ? "Broadcast #" + activeCommand.seq + " applied" : "No control broadcasts yet";
+}
+
+$("discover").onclick = discover;
+$("reset").onclick = reset;
+$("on").onclick = () => change({power:true},true);
+$("off").onclick = () => change({power:false},true);
+for (const field of ["brightness","speed"]) {
+  $(field).oninput = event => change({[field]:event.target.valueAsNumber});
+  $(field).onchange = () => flush();
+}
+document.querySelectorAll("[data-target]").forEach(button => {
+  button.onclick = () => { flush(); target = button.dataset.target; render(); };
+});
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let lastFrame = 0, remainder = 0;
+function preview(time) {
+  if (lastFrame && !document.hidden) remainder += Math.min(50,time-lastFrame);
+  lastFrame = time;
+  const ticks = Math.floor(remainder/TICK_MS);
+  remainder %= TICK_MS;
+  for (const id of ids) {
+    const candle = candles[id];
+    const {power,brightness,speed} = candle.applied;
+    const maximum = power ? Math.round(brightness*255/100) : 0;
+    if (!maximum) candle.command = 0;
+    if (reducedMotion.matches) candle.command = maximum * .85;
+    else for (let tick = 0; tick < ticks; tick += 1) candle.command = candle.flicker(maximum,speedByte(speed));
+    const light = 1 - Math.exp(-1.55 * (candle.command || 0) / 255);
+    cards[id].light.style.setProperty("--core",light);
+    cards[id].light.style.setProperty("--glow",light*light);
+  }
+  requestAnimationFrame(preview);
+}
+reset();
+requestAnimationFrame(preview);
+</script>
+</body>
+</html>
